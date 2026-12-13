@@ -1,0 +1,1486 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+   <meta charset="UTF-8">
+   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+   <title>バレーボール成績デジタイザー</title>
+   <script src="https://cdn.tailwindcss.com"></script>
+   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;800&display=swap" rel="stylesheet">
+   <style>
+       body {
+           font-family: 'Inter', sans-serif;
+           background-color: #f3f4f6;
+           color: #1f2937;
+       }
+       /* スピナー */
+       .loader {
+           border: 4px solid #f3f3f3;
+           border-top: 4px solid #3b82f6;
+           border-radius: 50%;
+           width: 40px;
+           height: 40px;
+           animation: spin 1s linear infinite;
+       }
+       @keyframes spin {
+           0% { transform: rotate(0deg); }
+           100% { transform: rotate(360deg); }
+       }
+       /* スキャン時のアニメーション線 */
+       @keyframes scanline {
+           0% { top: 0; opacity: 0; }
+           10% { opacity: 1; }
+           90% { opacity: 1; }
+           100% { top: 100%; opacity: 0; }
+       }
+       .animate-scan {
+           animation: scanline 2s linear infinite;
+       }
+       /* テーブル入力欄のスタイル */
+       td input {
+           width: 100%;
+           background: transparent;
+           border: 1px solid transparent;
+           text-align: center;
+           padding: 4px;
+           border-radius: 4px;
+       }
+       td input:focus {
+           border-color: #3b82f6;
+           outline: none;
+           background: #fff;
+       }
+       .stat-input { width: 40px; text-align: center; padding: 2px !important; border: 1px solid #e5e7eb !important; background: #f9fafb !important; }
+       .stat-input:focus { border-color: #3b82f6 !important; background: #fff !important; }
+      
+       /* スクロールバー非表示 */
+       .scrollbar-hide::-webkit-scrollbar { display: none; }
+       .scrollbar-hide { -ms-overflow-style: none; scrollbar-width: none; }
+
+       /* 数字入力の上下矢印（スピンボタン）を隠す */
+       input[type="number"]::-webkit-outer-spin-button,
+       input[type="number"]::-webkit-inner-spin-button {
+           -webkit-appearance: none;
+           margin: 0;
+       }
+       input[type="number"] {
+           -moz-appearance: textfield;
+       }
+
+       /* 印刷用のスタイル（新しい紙に印刷するため） */
+       @media print {
+           @page { size: landscape; margin: 10mm; } /* 横向き印刷を指定 */
+           body { background-color: #fff; color: #000; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+           header, .no-print, #setTabs, #messageBox, #tapModeControls, #tapModeHint {
+               display: none !important;
+           }
+           main { padding: 0; margin: 0; max-width: 100%; width: 100%; }
+           #workspace { box-shadow: none; padding: 0; background: transparent; border: none; gap: 10px; }
+           
+           /* スクロール制限を解除して全表示 */
+           .overflow-x-auto { overflow: visible !important; }
+           
+           table { width: 100%; border-collapse: collapse; font-size: 9pt; page-break-inside: auto; }
+           tr { page-break-inside: avoid; page-break-after: auto; }
+           th, td { border: 1px solid #666 !important; padding: 2px 4px !important; text-align: center; }
+           th { font-size: 8pt; }
+           
+           /* 入力欄を単なるテキストとして表示 */
+           td input { 
+               border: none !important; 
+               background: transparent !important; 
+               color: #000 !important; 
+               font-weight: bold; 
+               padding: 0 !important; 
+               text-align: center; 
+               width: 100%; 
+               box-shadow: none !important; 
+               -webkit-appearance: none;
+           }
+           
+           /* 背景色や影の除去 */
+           thead th { background-color: #f3f4f6 !important; }
+           tfoot td { background-color: #e5e7eb !important; }
+           .shadow-sm, .shadow { box-shadow: none !important; }
+           .rounded, .rounded-xl, .rounded-2xl { border-radius: 0 !important; }
+           .bg-gray-50, .bg-orange-50, .bg-blue-50, .bg-gray-100 { background-color: transparent !important; }
+           
+           /* 固定列の解除 */
+           .sticky { position: static !important; }
+           
+           /* バッジ等の色を印刷用に調整 */
+           .bg-blue-100 { background-color: transparent !important; border: 1px solid #3b82f6; }
+           .bg-red-100 { background-color: transparent !important; border: 1px solid #ef4444; }
+           .bg-green-100 { background-color: transparent !important; border: 1px solid #10b981; }
+           .bg-indigo-100 { background-color: transparent !important; border: 1px solid #6366f1; }
+       }
+   </style>
+</head>
+<body class="min-h-screen flex flex-col">
+
+   <!-- ヘッダー -->
+   <header class="bg-blue-600 text-white p-4 shadow-md sticky top-0 z-10 flex justify-between items-center no-print">
+       <h1 class="text-xl font-bold">成績デジタイザー</h1>
+       <div class="flex gap-2">
+           <button onclick="showInstallGuide()" class="bg-purple-500 hover:bg-purple-600 text-white text-xs font-bold py-1 px-3 rounded shadow transition">📱 アプリ化</button>
+           <button id="installAppBtn" class="hidden bg-indigo-500 hover:bg-indigo-600 text-white text-xs font-bold py-1 px-3 rounded shadow transition">インストール</button>
+           <button onclick="undo()" class="bg-yellow-500 hover:bg-yellow-600 text-white text-xs font-bold py-1 px-3 rounded shadow transition" title="1つ前の状態に戻す">復元</button>
+           <button onclick="loadSampleData()" class="bg-green-500 hover:bg-green-600 text-white text-xs font-bold py-1 px-3 rounded shadow transition">サンプル</button>
+           <button onclick="clearData()" class="bg-red-500 hover:bg-red-600 text-white text-xs font-bold py-1 px-3 rounded shadow transition">リセット</button>
+       </div>
+   </header>
+
+   <!-- 新しい試合管理バー -->
+   <div class="bg-gray-700 text-white p-2 px-4 flex items-center justify-between no-print text-sm shadow-inner z-10 relative">
+       <div class="flex items-center gap-2">
+           <span class="font-bold">📄 試合:</span>
+           <select id="matchSelector" onchange="selectMatch(this.value)" class="bg-gray-600 border border-gray-500 rounded px-2 py-1 text-sm font-bold focus:outline-none focus:border-blue-400">
+               <!-- JSで生成 -->
+           </select>
+       </div>
+       <div class="flex gap-2">
+           <button onclick="addMatch()" class="bg-blue-500 hover:bg-blue-600 px-3 py-1 rounded font-bold shadow transition text-xs">+ 試合を追加</button>
+           <button onclick="deleteMatch()" class="bg-red-500 hover:bg-red-600 px-3 py-1 rounded font-bold shadow transition text-xs">削除</button>
+       </div>
+   </div>
+
+   <main class="flex-1 p-4 max-w-2xl mx-auto w-full flex flex-col">
+      
+       <!-- セット切り替えタブ -->
+       <div id="setTabs" class="flex overflow-x-auto pt-2 gap-1 scrollbar-hide no-print">
+           <!-- JSで動的に生成されます -->
+       </div>
+
+       <!-- メインワークスペース -->
+       <div id="workspace" class="bg-white rounded-b-2xl rounded-tr-2xl shadow-sm p-4 md:p-6 flex flex-col gap-6">
+
+           <!-- 読み取り結果テーブル -->
+           <div class="flex flex-col gap-2">
+               <div class="flex justify-between items-end mb-1">
+                   <h2 id="tableTitle" class="text-lg font-bold">集計結果</h2>
+               </div>
+
+               <!-- タップ入力モードコントロール -->
+               <div id="tapModeControls" class="flex flex-col sm:flex-row sm:items-center justify-between bg-white p-2 rounded-lg shadow-sm border border-gray-200 gap-2 no-print">
+                   <div class="text-xs font-bold text-gray-700 flex items-center gap-1 whitespace-nowrap">
+                       <svg class="w-4 h-4 text-blue-500" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 15l-2 5L9 9l11 4-5 2zm0 0l5 5M7.188 2.239l.777 2.897M5.136 7.965l-2.898-.777M13.95 4.05l-2.122 2.122m-5.657 5.656l-2.12 2.122"></path></svg>
+                       入力方法
+                   </div>
+                   <div class="flex bg-gray-100 p-1 rounded-lg w-full sm:w-auto">
+                       <button id="modePlus" onclick="setTapMode('plus')" class="flex-1 sm:flex-none px-3 py-1.5 rounded shadow bg-white text-blue-600 text-xs font-bold transition">+1 (タップ追加)</button>
+                       <button id="modeMinus" onclick="setTapMode('minus')" class="flex-1 sm:flex-none px-3 py-1.5 rounded text-gray-600 hover:bg-gray-300 text-xs font-bold transition">-1 (減らす)</button>
+                       <button id="modeEdit" onclick="setTapMode('edit')" class="flex-1 sm:flex-none px-3 py-1.5 rounded text-gray-600 hover:bg-gray-300 text-xs font-bold transition">⌨️ 手入力</button>
+                   </div>
+               </div>
+               <p id="tapModeHint" class="text-[10px] text-gray-500 no-print">※「+1」モード時、各項目の数字をタップするとカウントされます。</p>
+
+               <!-- アタッカー / リベロ テーブル -->
+               <div class="overflow-x-auto rounded-xl border-2 border-gray-200 shadow-sm bg-white mt-1 relative">
+                   <div class="bg-gray-50 px-3 py-2 border-b-2 border-gray-200 font-bold text-gray-700 text-sm">アタッカー / リベロ</div>
+                   <table class="w-full text-sm text-left whitespace-nowrap">
+                       <thead class="text-xs text-gray-700 bg-gray-100 border-b-2 border-gray-200">
+                           <tr>
+                               <th scope="col" class="px-2 py-3 text-center sticky left-0 z-10 bg-gray-100 shadow-[2px_0_4px_-1px_rgba(0,0,0,0.1)] min-w-[90px]">選手/背番号</th>
+                               <th scope="col" class="px-2 py-3 text-center border-l-2 border-gray-200 min-w-[130px]">ｽﾊﾟｲｸ(ﾚｾﾌﾟ時)<br><span class="text-[10px] font-normal text-gray-500">(打/決/ミス)</span></th>
+                               <th scope="col" class="px-2 py-3 text-center border-l-2 border-gray-200 min-w-[130px]">ｽﾊﾟｲｸ(ﾃﾞｨｸﾞ時)<br><span class="text-[10px] font-normal text-gray-500">(打/決/ミス)</span></th>
+                               <th scope="col" class="px-2 py-3 text-center border-l-2 border-gray-200 min-w-[130px]">ｽﾊﾟｲｸ(総合)<br><span class="text-[10px] font-normal text-gray-500">(打/決/ミス)</span></th>
+                               <th scope="col" class="px-2 py-3 text-center border-l-2 border-gray-200 min-w-[80px]">ブロック<br><span class="text-[10px] font-normal text-gray-500">(得点/平均)</span></th>
+                               <th scope="col" class="px-2 py-3 text-center border-l-2 border-gray-200 min-w-[160px]">サーブ<br><span class="text-[10px] font-normal text-gray-500">(打/ｴｰｽ/効果/ミス)</span></th>
+                               <th scope="col" class="px-2 py-3 text-center border-l-2 border-gray-200 min-w-[160px]">レシーブ(ジャンプ)<br><span class="text-[10px] font-normal text-gray-500">(A/B/C/ミス)</span></th>
+                               <th scope="col" class="px-2 py-3 text-center border-l-2 border-gray-200 min-w-[160px]">レシーブ(フローター)<br><span class="text-[10px] font-normal text-gray-500">(A/B/C/ミス)</span></th>
+                           </tr>
+                       </thead>
+                       <tbody id="resultsTableBody">
+                           <!-- JSで生成 -->
+                       </tbody>
+                       <tfoot class="bg-blue-50 font-bold border-t-2 border-blue-200" id="tableFoot">
+                           <tr>
+                               <td class="px-2 py-3 text-center text-xs sticky left-0 z-10 bg-blue-50 shadow-[2px_0_4px_-1px_rgba(0,0,0,0.1)]">合計</td>
+                               <td id="totalSpikeRec" class="px-2 py-3 text-center text-xs border-l-2 border-blue-200">0 / 0 / 0<br><span class="text-[10px] text-blue-600">-</span></td>
+                               <td id="totalSpikeDig" class="px-2 py-3 text-center text-xs border-l-2 border-blue-200">0 / 0 / 0<br><span class="text-[10px] text-blue-600">-</span></td>
+                               <td id="totalSpikeTotal" class="px-2 py-3 text-center text-xs border-l-2 border-blue-200 bg-blue-100/30">0 / 0 / 0<br><span class="text-[10px] text-blue-600">-</span></td>
+                               <td id="totalBlock" class="px-2 py-3 text-center text-sm text-blue-600 border-l-2 border-blue-200">0<br><span class="text-[10px] text-blue-600">-</span></td>
+                               <td id="totalServe" class="px-2 py-3 text-center text-xs border-l-2 border-blue-200">0 / 0 / 0 / 0<br><span class="text-[10px] text-blue-600">-</span></td>
+                               <td id="totalReceiveJump" class="px-2 py-3 text-center text-xs border-l-2 border-blue-200">0 / 0 / 0 / 0<br><span class="text-[10px] text-blue-600">-</span></td>
+                               <td id="totalReceiveFloat" class="px-2 py-3 text-center text-xs border-l-2 border-blue-200">0 / 0 / 0 / 0<br><span class="text-[10px] text-blue-600">-</span></td>
+                           </tr>
+                       </tfoot>
+                   </table>
+               </div>
+
+               <!-- セッター テーブル -->
+               <div class="overflow-x-auto rounded-xl border-2 border-orange-200 shadow-sm bg-white mt-4 relative">
+                   <div class="bg-orange-50 px-3 py-2 border-b-2 border-orange-200 font-bold text-orange-800 text-sm">セッター</div>
+                   <table class="w-full text-sm text-left whitespace-nowrap">
+                       <thead class="text-xs text-gray-700 bg-gray-100 border-b-2 border-orange-200">
+                           <tr>
+                               <th scope="col" class="px-2 py-3 text-center sticky left-0 z-10 bg-gray-100 shadow-[2px_0_4px_-1px_rgba(0,0,0,0.1)] min-w-[90px]">選手/背番号</th>
+                               <th scope="col" class="px-2 py-3 text-center border-l-2 border-gray-200 min-w-[80px]">ブロック<br><span class="text-[10px] font-normal text-gray-500">(得点/平均)</span></th>
+                               <th scope="col" class="px-2 py-3 text-center border-l-2 border-gray-200 min-w-[150px]">トス(ﾚｾﾌﾟ時)<br><span class="text-[10px] font-normal text-gray-500">(総/A/B/ミス)</span></th>
+                               <th scope="col" class="px-2 py-3 text-center border-l-2 border-gray-200 min-w-[150px]">トス(ﾃﾞｨｸﾞ時)<br><span class="text-[10px] font-normal text-gray-500">(総/A/B/ミス)</span></th>
+                               <th scope="col" class="px-2 py-3 text-center border-l-2 border-gray-200 min-w-[150px]">トス(総合)<br><span class="text-[10px] font-normal text-gray-500">(総/A/B/ミス)</span></th>
+                               <th scope="col" class="px-2 py-3 text-center border-l-2 border-gray-200 min-w-[160px]">サーブ<br><span class="text-[10px] font-normal text-gray-500">(打/ｴｰｽ/効果/ミス)</span></th>
+                           </tr>
+                       </thead>
+                       <tbody id="setterTableBody">
+                           <!-- JSで生成 -->
+                       </tbody>
+                       <tfoot class="bg-orange-50 font-bold border-t-2 border-orange-200" id="setterTableFoot">
+                           <tr>
+                               <td class="px-2 py-3 text-center text-xs sticky left-0 z-10 bg-orange-50 shadow-[2px_0_4px_-1px_rgba(0,0,0,0.1)]">合計</td>
+                               <td id="totalSetterBlock" class="px-2 py-3 text-center text-sm text-blue-600 border-l-2 border-orange-200">0<br><span class="text-[10px] text-blue-600">-</span></td>
+                               <td id="totalTossRec" class="px-2 py-3 text-center text-xs border-l-2 border-orange-200">0 / 0 / 0 / 0<br><span class="text-[10px] text-blue-600">-</span></td>
+                               <td id="totalTossDig" class="px-2 py-3 text-center text-xs border-l-2 border-orange-200">0 / 0 / 0 / 0<br><span class="text-[10px] text-blue-600">-</span></td>
+                               <td id="totalTossTotal" class="px-2 py-3 text-center text-xs border-l-2 border-orange-200 bg-orange-100/30">0 / 0 / 0 / 0<br><span class="text-[10px] text-blue-600">-</span></td>
+                               <td id="totalSetterServe" class="px-2 py-3 text-center text-xs border-l-2 border-orange-200">0 / 0 / 0 / 0<br><span class="text-[10px] text-blue-600">-</span></td>
+                           </tr>
+                       </tfoot>
+                   </table>
+               </div>
+
+               <div class="flex flex-wrap gap-2 mt-4 no-print">
+                   <button id="addRowBtn" onclick="addEmptyRow('normal')" class="flex-1 min-w-[90px] bg-gray-200 hover:bg-gray-300 text-gray-800 font-semibold py-2 px-2 rounded-xl transition text-sm">
+                       + 選手を追加
+                   </button>
+                   <button id="addSetterBtn" onclick="addEmptyRow('setter')" class="flex-1 min-w-[110px] bg-orange-100 hover:bg-orange-200 text-orange-800 border border-orange-300 font-semibold py-2 px-2 rounded-xl shadow-sm transition flex justify-center items-center gap-1 text-sm">
+                       + セッター行
+                   </button>
+                   <button onclick="copyToClipboard()" class="flex-1 min-w-[90px] bg-green-600 hover:bg-green-700 text-white font-semibold py-2 px-2 rounded-xl shadow-md transition flex justify-center items-center gap-1 text-sm">
+                       コピー
+                   </button>
+                   <button onclick="handlePrint()" class="flex-1 min-w-[100px] bg-blue-600 hover:bg-blue-700 text-white font-semibold py-2 px-2 rounded-xl shadow-md transition flex justify-center items-center gap-1 text-sm">
+                       印刷 / PDF
+                   </button>
+               </div>
+           </div>
+
+       </div>
+   </main>
+
+   <!-- メッセージボックス -->
+   <div id="messageBox" class="fixed bottom-4 left-1/2 transform -translate-x-1/2 bg-gray-800 text-white px-6 py-3 rounded-full shadow-lg transition-opacity duration-300 opacity-0 pointer-events-none z-50 text-sm whitespace-nowrap">
+       メッセージ
+   </div>
+
+   <!-- アプリ化ガイドモーダル -->
+   <div id="installGuideModal" class="fixed inset-0 bg-black/50 hidden items-center justify-center z-50 px-4 no-print">
+       <div class="bg-white rounded-xl shadow-xl max-w-sm w-full p-6 relative">
+           <button onclick="hideInstallGuide()" class="absolute top-3 right-3 text-gray-400 hover:text-gray-600">
+               <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path></svg>
+           </button>
+           <h3 class="text-lg font-bold text-gray-800 mb-4 flex items-center gap-2">📱 アプリとして追加する方法</h3>
+           
+           <div class="space-y-4 text-sm text-gray-600">
+               <div class="bg-gray-50 p-3 rounded-lg border border-gray-200">
+                   <p class="font-bold text-blue-600 mb-1">🍎 iPhone / iPad (Safari)</p>
+                   <ol class="list-decimal ml-4 space-y-1">
+                       <li>ブラウザ画面下部の <span class="inline-block border rounded px-1 bg-white">⬆️(共有)</span> ボタンをタップ</li>
+                       <li>メニューをスクロールし「<span class="font-bold">ホーム画面に追加</span>」を選択</li>
+                   </ol>
+               </div>
+               <div class="bg-gray-50 p-3 rounded-lg border border-gray-200">
+                   <p class="font-bold text-green-600 mb-1">🤖 Android (Chrome)</p>
+                   <ol class="list-decimal ml-4 space-y-1">
+                       <li>ブラウザ画面右上の <span class="inline-block border rounded px-1 bg-white">︙</span> メニューをタップ</li>
+                       <li>「<span class="font-bold">ホーム画面に追加</span>」または「<span class="font-bold">アプリをインストール</span>」を選択</li>
+                   </ol>
+               </div>
+               <p class="text-xs text-gray-500 mt-2">※ホーム画面に追加すると、アイコンが作成され、次回から全画面のアプリとして快適に操作できるようになります。</p>
+           </div>
+           <div class="mt-6 text-center">
+               <button onclick="hideInstallGuide()" class="bg-gray-800 hover:bg-gray-900 text-white font-bold py-2 px-6 rounded-full transition w-full">閉じる</button>
+           </div>
+       </div>
+   </div>
+
+   <script>
+       // --- PWA（アプリ化）対応 ---
+       (function() {
+           // 簡易アイコンの生成
+           const svgIcon = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><rect width="512" height="512" rx="100" fill="#2563eb"/><circle cx="256" cy="256" r="180" fill="white"/><path d="M256 76a180 180 0 100 360 180 180 0 000-360zm0 340a160 160 0 110-320 160 160 0 010 320z" fill="#2563eb"/><path d="M142.9 256c31.1-70.2 101.4-118 181.7-118 10.6 0 21 .9 31.2 2.6A160.1 160.1 0 00256 96c-88.4 0-160 71.6-160 160 0 46.1 19.5 87.7 50.6 117.1-2.4-10-3.7-20.4-3.7-31.1 0-31 7.2-60.3 20-86zM369.1 256c-31.1 70.2-101.4 118-181.7 118-10.6 0-21-.9-31.2-2.6A160.1 160.1 0 00256 416c88.4 0 160-71.6 160-160 0-46.1-19.5-87.7-50.6-117.1 2.4 10 3.7 20.4 3.7 31.1 0 31-7.2 60.3-20 86z" fill="#3b82f6"/></svg>`;
+           const b64Icon = btoa(unescape(encodeURIComponent(svgIcon)));
+           const iconUrl = 'data:image/svg+xml;base64,' + b64Icon;
+
+           // マニフェストの動的生成
+           const manifest = {
+               name: "バレーボール成績デジタイザー",
+               short_name: "成績記録",
+               start_url: location.href.split('?')[0],
+               display: "standalone",
+               background_color: "#f3f4f6",
+               theme_color: "#2563eb",
+               icons: [
+                   { src: iconUrl, sizes: "192x192", type: "image/svg+xml", purpose: "any maskable" },
+                   { src: iconUrl, sizes: "512x512", type: "image/svg+xml", purpose: "any maskable" }
+               ]
+           };
+           
+           const manifestBlob = new Blob([JSON.stringify(manifest)], { type: 'application/json' });
+           const manifestUrl = URL.createObjectURL(manifestBlob);
+           
+           const linkManifest = document.createElement('link');
+           linkManifest.rel = 'manifest';
+           linkManifest.href = manifestUrl;
+           document.head.appendChild(linkManifest);
+
+           const metaThemeColor = document.createElement('meta');
+           metaThemeColor.name = 'theme-color';
+           metaThemeColor.content = '#2563eb';
+           document.head.appendChild(metaThemeColor);
+
+           const linkApple = document.createElement('link');
+           linkApple.rel = 'apple-touch-icon';
+           linkApple.href = iconUrl;
+           document.head.appendChild(linkApple);
+       })();
+
+       // アプリ化ガイドの表示・非表示
+       window.showInstallGuide = function() {
+           const modal = document.getElementById('installGuideModal');
+           modal.classList.remove('hidden');
+           modal.classList.add('flex');
+       };
+
+       window.hideInstallGuide = function() {
+           const modal = document.getElementById('installGuideModal');
+           modal.classList.add('hidden');
+           modal.classList.remove('flex');
+       };
+
+       // インストールプロンプトの制御
+       let deferredPrompt;
+       const installAppBtn = document.getElementById('installAppBtn');
+
+       window.addEventListener('beforeinstallprompt', (e) => {
+           e.preventDefault();
+           deferredPrompt = e;
+           if (installAppBtn) installAppBtn.classList.remove('hidden');
+       });
+
+       if (installAppBtn) {
+           installAppBtn.addEventListener('click', async () => {
+               if (deferredPrompt) {
+                   deferredPrompt.prompt();
+                   const { outcome } = await deferredPrompt.userChoice;
+                   if (outcome === 'accepted') {
+                       installAppBtn.classList.add('hidden');
+                   }
+                   deferredPrompt = null;
+               }
+           });
+       }
+
+       // --- 状態管理 ---
+       let appState = {
+           matches: [
+               {
+                   id: 1,
+                   name: "試合1",
+                   sets: [ { id: 1, name: "第1セット", stats: [] } ],
+                   nextSetId: 2
+               }
+           ],
+           currentMatchId: 1,
+           nextMatchId: 2,
+           currentSetId: 1,
+           viewMode: 'set', // 'set' または 'summary'
+       };
+       let historyStack = []; // 復元用の履歴スタック
+
+       // --- UI要素 ---
+       const ui = {
+           setTabs: document.getElementById('setTabs'),
+           tableBody: document.getElementById('resultsTableBody'),
+           setterTableBody: document.getElementById('setterTableBody'),
+           tableTitle: document.getElementById('tableTitle'),
+           addRowBtn: document.getElementById('addRowBtn'),
+           addSetterBtn: document.getElementById('addSetterBtn')
+       };
+
+       let tapMode = 'plus'; // 'plus', 'minus', 'edit'
+
+       // --- 初期化とデータ保存・復元 ---
+       window.onload = function() {
+           loadData();
+           renderMatchSelector();
+           renderTabs();
+           renderTable();
+       };
+
+       function getCurrentMatch() {
+           return appState.matches.find(m => m.id === appState.currentMatchId) || appState.matches[0];
+       }
+
+       function saveData() {
+           localStorage.setItem('vb_digitizer_data', JSON.stringify(appState));
+       }
+
+       function pushHistory() {
+           historyStack.push(JSON.stringify(appState));
+           if (historyStack.length > 20) { // 最大20回まで戻れる
+               historyStack.shift();
+           }
+       }
+
+       window.undo = function() {
+           if (historyStack.length > 0) {
+               const prevState = historyStack.pop();
+               appState = JSON.parse(prevState);
+               localStorage.setItem('vb_digitizer_data', JSON.stringify(appState));
+               renderMatchSelector();
+               renderTabs();
+               renderTable();
+               showMessage("1つ前の状態に復元しました。");
+           } else {
+               showMessage("これ以上復元できません。");
+           }
+       };
+
+       function loadData() {
+           const saved = localStorage.getItem('vb_digitizer_data');
+           if (saved) {
+               try {
+                   const parsed = JSON.parse(saved);
+                   if (parsed.matches) {
+                       appState = parsed;
+                   } else {
+                       // 旧データ（セットのみのデータ）を試合形式に移行（マイグレーション）
+                       appState = {
+                           matches: [{
+                               id: 1,
+                               name: "試合1",
+                               sets: parsed.sets || [{ id: 1, name: "第1セット", stats: [] }],
+                               nextSetId: parsed.nextSetId || 2
+                           }],
+                           currentMatchId: 1,
+                           nextMatchId: 2,
+                           currentSetId: parsed.currentSetId || 1,
+                           viewMode: parsed.viewMode || 'set'
+                       };
+                   }
+               } catch (e) {
+                   console.error("データの復元に失敗しました", e);
+               }
+           }
+       }
+
+       window.loadSampleData = function() {
+           pushHistory();
+           appState = {
+               matches: [{
+                   id: 1,
+                   name: "試合1 (サンプル)",
+                   sets: [
+                       {
+                           id: 1, name: "第1セット", stats: [
+                               {
+                                   name: "アタッカーA", isSetter: false,
+                                   spike_rec: {t:12, s:6, m:1}, spike_dig: {t:10, s:4, m:2}, block: {t:0, s:2, m:0},
+                                   toss_rec: {t:0, a:0, b:0, m:0}, toss_dig: {t:0, a:0, b:0, m:0},
+                                   serve: {t:8, s:1, e:3, m:1}, receive_jump: {a:0, b:0, c:0, m:0}, receive_float: {a:10, b:4, c:1, m:1}
+                               },
+                               {
+                                   name: "アタッカーB", isSetter: false,
+                                   spike_rec: {t:8, s:3, m:2}, spike_dig: {t:14, s:7, m:1}, block: {t:0, s:1, m:0},
+                                   toss_rec: {t:0, a:0, b:0, m:0}, toss_dig: {t:0, a:0, b:0, m:0},
+                                   serve: {t:12, s:2, e:4, m:2}, receive_jump: {a:5, b:2, c:0, m:1}, receive_float: {a:0, b:0, c:0, m:0}
+                               },
+                               {
+                                   name: "セッター", isSetter: true,
+                                   spike_rec: {t:0, s:0, m:0}, spike_dig: {t:0, s:0, m:0}, block: {t:0, s:1, m:0},
+                                   toss_rec: {t:28, a:12, b:10, m:1}, toss_dig: {t:30, a:10, b:15, m:2},
+                                   serve: {t:15, s:1, e:5, m:0}, receive_jump: {a:0, b:0, c:0, m:0}, receive_float: {a:0, b:0, c:0, m:0}
+                               }
+                           ]
+                       }
+                   ],
+                   nextSetId: 2
+               }],
+               currentMatchId: 1,
+               nextMatchId: 2,
+               currentSetId: 1,
+               viewMode: 'set',
+           };
+           saveData();
+           renderMatchSelector();
+           renderTabs();
+           renderTable();
+           showMessage("サンプルデータを読み込みました。");
+       };
+
+       window.clearData = function() {
+           pushHistory();
+           localStorage.removeItem('vb_digitizer_data');
+           appState = {
+               matches: [
+                   {
+                       id: 1,
+                       name: "試合1",
+                       sets: [ { id: 1, name: "第1セット", stats: [] } ],
+                       nextSetId: 2
+                   }
+               ],
+               currentMatchId: 1,
+               nextMatchId: 2,
+               currentSetId: 1,
+               viewMode: 'set',
+           };
+           renderMatchSelector();
+           renderTabs();
+           renderTable();
+           showMessage("データをすべてリセットしました。");
+       };
+
+       // --- 試合とセットの管理 ---
+       function renderMatchSelector() {
+           const sel = document.getElementById('matchSelector');
+           if(!sel) return;
+           sel.innerHTML = '';
+           appState.matches.forEach((m, idx) => {
+               const opt = document.createElement('option');
+               opt.value = m.id;
+               opt.textContent = m.name;
+               if(m.id === appState.currentMatchId) opt.selected = true;
+               sel.appendChild(opt);
+           });
+       }
+
+       window.selectMatch = function(id) {
+           pushHistory();
+           appState.currentMatchId = parseInt(id);
+           const match = getCurrentMatch();
+           if(match.sets.length > 0) {
+               appState.currentSetId = match.sets[0].id;
+               appState.viewMode = 'set';
+           } else {
+               appState.viewMode = 'summary';
+           }
+           saveData();
+           renderTabs();
+           renderTable();
+       };
+
+       window.addMatch = function() {
+           pushHistory();
+           const newId = appState.nextMatchId++;
+           const newMatch = {
+               id: newId,
+               name: `試合${newId}`,
+               sets: [{ id: 1, name: "第1セット", stats: [] }],
+               nextSetId: 2
+           };
+           appState.matches.push(newMatch);
+           appState.currentMatchId = newId;
+           appState.currentSetId = 1;
+           appState.viewMode = 'set';
+           saveData();
+           renderMatchSelector();
+           renderTabs();
+           renderTable();
+           showMessage("新しい試合を追加しました。");
+       };
+
+       window.deleteMatch = function() {
+           if(appState.matches.length <= 1) {
+               showMessage("最後の1試合は削除できません。");
+               return;
+           }
+           pushHistory();
+           appState.matches = appState.matches.filter(m => m.id !== appState.currentMatchId);
+           appState.currentMatchId = appState.matches[0].id;
+           appState.currentSetId = appState.matches[0].sets.length > 0 ? appState.matches[0].sets[0].id : 0;
+           appState.viewMode = 'set';
+           saveData();
+           renderMatchSelector();
+           renderTabs();
+           renderTable();
+           showMessage("試合を削除しました（元に戻すには「復元」）。");
+       };
+
+       window.selectSet = function(id) {
+           appState.viewMode = 'set';
+           appState.currentSetId = id;
+           document.getElementById('tapModeControls').style.display = 'flex';
+           document.getElementById('tapModeHint').style.display = 'block';
+           const match = getCurrentMatch();
+           const set = match.sets.find(s => s.id === id);
+           ui.tableTitle.innerText = `${set.name} の結果`;
+           renderTabs();
+           renderTable();
+       };
+
+       window.addSet = function() {
+           pushHistory();
+           const match = getCurrentMatch();
+           const newSet = { id: match.nextSetId, name: `第${match.nextSetId}セット`, stats: [] };
+           match.sets.push(newSet);
+           match.nextSetId++;
+           saveData();
+           window.selectSet(newSet.id);
+       };
+
+       window.selectSummary = function() {
+           appState.viewMode = 'summary';
+           document.getElementById('tapModeControls').style.display = 'none';
+           document.getElementById('tapModeHint').style.display = 'none';
+           const match = getCurrentMatch();
+           ui.tableTitle.innerText = `${match.name} 全体集計`;
+           renderTabs();
+           renderTable();
+       };
+
+       function renderTabs() {
+           ui.setTabs.innerHTML = '';
+           const match = getCurrentMatch();
+           match.sets.forEach(set => {
+               const isActive = (set.id === appState.currentSetId && appState.viewMode === 'set');
+               const btnClass = isActive ? 'bg-blue-600 text-white shadow-sm' : 'bg-gray-200 text-gray-600 hover:bg-gray-300';
+               ui.setTabs.innerHTML += `<button onclick="window.selectSet(${set.id})" class="px-4 py-2 rounded-t-lg font-bold text-sm whitespace-nowrap transition ${btnClass}">${set.name}</button>`;
+           });
+           ui.setTabs.innerHTML += `<button onclick="window.addSet()" class="px-3 py-2 rounded-t-lg font-bold text-sm bg-gray-200 text-gray-600 hover:bg-gray-300 transition">＋</button>`;
+           const isSummaryActive = (appState.viewMode === 'summary');
+           const summaryBtnClass = isSummaryActive ? 'bg-green-600 text-white shadow-sm' : 'bg-green-100 text-green-700 hover:bg-green-200';
+           ui.setTabs.innerHTML += `<button onclick="window.selectSummary()" class="ml-auto px-4 py-2 rounded-t-lg font-bold text-sm whitespace-nowrap transition ${summaryBtnClass}">試合集計</button>`;
+       }
+
+       // --- テーブル描画・更新 ---
+       function calcRate(val, total) {
+           if (!total || total === 0) return "-";
+           return ((val / total) * 100).toFixed(1) + "%";
+       }
+
+       function genInp(index, field, subfield, val, label, isRed = false) {
+           const color = isRed ? "text-red-600" : "text-gray-800";
+           return `
+               <div class="flex flex-col items-center">
+                   <span class="text-[10px] text-gray-500 mb-0.5">${label}</span>
+                   <input type="number" id="input-${index}-${field}-${subfield}" 
+                       class="w-10 h-10 text-center bg-gray-50 border border-gray-300 rounded shadow-sm focus:ring-2 focus:ring-blue-400 focus:outline-none transition-all ${color} font-bold text-sm sm:text-base cursor-pointer"
+                       value="${val}" 
+                       onclick="handleTap(${index}, '${field}', '${subfield}')"
+                       onchange="updateData(${index}, '${field}', '${subfield}', this.value)"
+                   >
+               </div>
+           `;
+       }
+
+       function renderTable() {
+           ui.tableBody.innerHTML = '';
+           ui.setterTableBody.innerHTML = '';
+           let displayStats = [];
+           let isReadOnly = (appState.viewMode === 'summary');
+           const match = getCurrentMatch();
+
+           if (isReadOnly) {
+               const summaryMap = {};
+               match.sets.forEach(set => {
+                   set.stats.forEach((s, i) => {
+                       const playerName = (s.name || "").trim() || `(名前なし 行${i+1})`;
+                       if (playerName === "未読込" || playerName === "エラー") return;
+                       
+                       if (!summaryMap[playerName]) {
+                           summaryMap[playerName] = {
+                               name: playerName,
+                               isSetter: s.isSetter,
+                               spike_rec: {t:0, s:0, m:0}, spike_dig: {t:0, s:0, m:0}, block: {t:0, s:0, m:0},
+                               toss_rec: {t:0, a:0, b:0, m:0}, toss_dig: {t:0, a:0, b:0, m:0},
+                               serve: {t:0, s:0, e:0, m:0}, receive_jump: {a:0, b:0, c:0, m:0}, receive_float: {a:0, b:0, c:0, m:0}
+                           };
+                       }
+                       if (s.isSetter) summaryMap[playerName].isSetter = true;
+                       
+                       ['spike_rec', 'spike_dig', 'block', 'toss_rec', 'toss_dig', 'serve'].forEach(key => {
+                           if(s[key]) {
+                               summaryMap[playerName][key].t += (parseInt(s[key].t) || 0);
+                               summaryMap[playerName][key].m += (parseInt(s[key].m) || 0);
+                               if (key.startsWith('toss')) {
+                                   summaryMap[playerName][key].a += (parseInt(s[key].a) || 0);
+                                   summaryMap[playerName][key].b += (parseInt(s[key].b) || 0);
+                               } else {
+                                   summaryMap[playerName][key].s += (parseInt(s[key].s) || 0);
+                                   if (key === 'serve') summaryMap[playerName][key].e += (parseInt(s[key].e) || 0);
+                               }
+                           }
+                       });
+                       // 旧データの互換性対応
+                       if (s.toss && !s.toss_rec && !s.toss_dig) {
+                           summaryMap[playerName].toss_rec.t += (parseInt(s.toss.t) || 0);
+                           summaryMap[playerName].toss_rec.a += (parseInt(s.toss.a) || 0);
+                           summaryMap[playerName].toss_rec.b += (parseInt(s.toss.b) || 0);
+                           summaryMap[playerName].toss_rec.m += (parseInt(s.toss.m) || 0);
+                       }
+                       
+                       ['receive_jump', 'receive_float'].forEach(key => {
+                           if (s[key]) {
+                               summaryMap[playerName][key].a += (parseInt(s[key].a) || 0);
+                               summaryMap[playerName][key].b += (parseInt(s[key].b) || 0);
+                               summaryMap[playerName][key].c += (parseInt(s[key].c) || 0);
+                               summaryMap[playerName][key].m += (parseInt(s[key].m) || 0);
+                           }
+                       });
+                       // 旧データの互換性対応（以前のレシーブはフローターに加算）
+                       if (s.receive && !s.receive_jump && !s.receive_float) {
+                           summaryMap[playerName].receive_float.a += (parseInt(s.receive.a) || 0);
+                           summaryMap[playerName].receive_float.b += (parseInt(s.receive.b) || 0);
+                           summaryMap[playerName].receive_float.c += (parseInt(s.receive.c) || 0);
+                           summaryMap[playerName].receive_float.m += (parseInt(s.receive.m) || 0);
+                       }
+                   });
+               });
+               displayStats = Object.values(summaryMap);
+           } else {
+               const currentSet = match.sets.find(s => s.id === appState.currentSetId);
+               displayStats = currentSet ? currentSet.stats : [];
+           }
+
+           if (displayStats.length === 0) {
+               ui.tableBody.innerHTML = `<tr><td colspan="8" class="text-center py-6 text-gray-400 text-sm">データがありません</td></tr>`;
+               ui.setterTableBody.innerHTML = `<tr><td colspan="6" class="text-center py-6 text-gray-400 text-sm">データがありません</td></tr>`;
+           }
+
+           // セッターの効果率計算用に、チーム全体のスパイク決定数とミス数を算出
+           let teamSpikeRecKills = 0, teamSpikeRecMisses = 0;
+           let teamSpikeDigKills = 0, teamSpikeDigMisses = 0;
+           let teamSpikeTotalKills = 0, teamSpikeTotalMisses = 0;
+
+           displayStats.forEach(stat => {
+               if (!stat.isSetter) {
+                   if (stat.spike_rec) {
+                       teamSpikeRecKills += (stat.spike_rec.s || 0);
+                       teamSpikeRecMisses += (stat.spike_rec.m || 0);
+                   }
+                   if (stat.spike_dig) {
+                       teamSpikeDigKills += (stat.spike_dig.s || 0);
+                       teamSpikeDigMisses += (stat.spike_dig.m || 0);
+                   }
+               }
+           });
+           teamSpikeTotalKills = teamSpikeRecKills + teamSpikeDigKills;
+           teamSpikeTotalMisses = teamSpikeRecMisses + teamSpikeDigMisses;
+
+           let hasNormal = false;
+           let hasSetter = false;
+
+           displayStats.forEach((stat, index) => {
+               // データ補完
+               ['spike_rec', 'spike_dig', 'block', 'toss_rec', 'toss_dig', 'serve'].forEach(key => {
+                   if (!stat[key]) stat[key] = { t: 0, s: 0, m: 0 };
+                   if (key.startsWith('toss')) {
+                       if (typeof stat[key].a === 'undefined') stat[key].a = stat[key].s || 0; // 旧データの引き継ぎ
+                       if (typeof stat[key].b === 'undefined') stat[key].b = 0;
+                   }
+                   if (typeof stat[key].m === 'undefined') stat[key].m = 0;
+                   if (key === 'serve' && typeof stat[key].e === 'undefined') stat[key].e = 0;
+               });
+               
+               if (stat.toss && !stat.toss_rec.t && !stat.toss_dig.t) {
+                   stat.toss_rec = { ...stat.toss }; // 旧データを引き継ぎ
+               }
+
+               if (!stat.receive_jump) stat.receive_jump = { a: 0, b: 0, c: 0, m: 0 };
+               if (!stat.receive_float) {
+                   if (stat.receive) {
+                       stat.receive_float = { ...stat.receive }; // 旧データを引き継ぎ
+                   } else {
+                       stat.receive_float = { a: 0, b: 0, c: 0, m: 0 };
+                   }
+               }
+
+               const rowBg = stat.isSetter ? "bg-orange-50 hover:bg-orange-100" : "bg-white hover:bg-gray-50";
+               const tr = document.createElement('tr');
+               tr.className = `${rowBg} border-b border-gray-200 transition`;
+               
+               let recJumpTotal = stat.receive_jump.a + stat.receive_jump.b + stat.receive_jump.c + stat.receive_jump.m;
+               let recFloatTotal = stat.receive_float.a + stat.receive_float.b + stat.receive_float.c + stat.receive_float.m;
+
+               if (isReadOnly) {
+                   if (stat.isSetter) {
+                       tr.innerHTML = `
+                           <td class="px-2 py-3 font-bold text-center text-gray-800 text-sm sticky left-0 z-10 shadow-[2px_0_4px_-1px_rgba(0,0,0,0.05)] bg-orange-50">
+                               ${stat.name}
+                           </td>
+                           <td class="px-2 py-3 text-center border-l-2 border-gray-100">
+                               <div class="text-gray-700 font-bold text-base text-blue-600">${stat.block.s}</div>
+                               <div class="text-[10px] text-gray-500 font-semibold mt-1">平均: ${(stat.block.s / match.sets.length).toFixed(2)}</div>
+                           </td>
+                           <td class="px-2 py-3 text-center border-l-2 border-gray-100">
+                               <div class="text-gray-700 font-semibold text-sm">${stat.toss_rec.t} <span class="text-gray-400 text-xs">/</span> ${stat.toss_rec.a} <span class="text-gray-400 text-xs">/</span> ${stat.toss_rec.b} <span class="text-gray-400 text-xs">/</span> <span class="text-red-500">${stat.toss_rec.m}</span></div>
+                               <div class="flex justify-center gap-1 mt-1.5 text-[10px] sm:text-xs font-semibold whitespace-nowrap">
+                                   <span class="bg-blue-100 text-blue-700 px-1.5 py-0.5 rounded" title="効率">効:${calcRate(teamSpikeRecKills - teamSpikeRecMisses, stat.toss_rec.t)}</span>
+                                   <span class="bg-green-100 text-green-700 px-1.5 py-0.5 rounded">A:${calcRate(stat.toss_rec.a, stat.toss_rec.t)}</span>
+                               </div>
+                           </td>
+                           <td class="px-2 py-3 text-center border-l-2 border-gray-100">
+                               <div class="text-gray-700 font-semibold text-sm">${stat.toss_dig.t} <span class="text-gray-400 text-xs">/</span> ${stat.toss_dig.a} <span class="text-gray-400 text-xs">/</span> ${stat.toss_dig.b} <span class="text-gray-400 text-xs">/</span> <span class="text-red-500">${stat.toss_dig.m}</span></div>
+                               <div class="flex justify-center gap-1 mt-1.5 text-[10px] sm:text-xs font-semibold whitespace-nowrap">
+                                   <span class="bg-blue-100 text-blue-700 px-1.5 py-0.5 rounded" title="効率">効:${calcRate(teamSpikeDigKills - teamSpikeDigMisses, stat.toss_dig.t)}</span>
+                                   <span class="bg-green-100 text-green-700 px-1.5 py-0.5 rounded">A:${calcRate(stat.toss_dig.a, stat.toss_dig.t)}</span>
+                               </div>
+                           </td>
+                           <td class="px-2 py-3 text-center border-l-2 border-gray-100 bg-orange-50/50">
+                               <div class="text-gray-700 font-semibold text-sm">${stat.toss_rec.t + stat.toss_dig.t} <span class="text-gray-400 text-xs">/</span> ${stat.toss_rec.a + stat.toss_dig.a} <span class="text-gray-400 text-xs">/</span> ${stat.toss_rec.b + stat.toss_dig.b} <span class="text-gray-400 text-xs">/</span> <span class="text-red-500">${stat.toss_rec.m + stat.toss_dig.m}</span></div>
+                               <div class="flex justify-center gap-1 mt-1.5 text-[10px] sm:text-xs font-semibold whitespace-nowrap">
+                                   <span class="bg-blue-100 text-blue-700 px-1.5 py-0.5 rounded" title="効率">効:${calcRate(teamSpikeTotalKills - teamSpikeTotalMisses, stat.toss_rec.t + stat.toss_dig.t)}</span>
+                                   <span class="bg-green-100 text-green-700 px-1.5 py-0.5 rounded">A:${calcRate(stat.toss_rec.a + stat.toss_dig.a, stat.toss_rec.t + stat.toss_dig.t)}</span>
+                               </div>
+                           </td>
+                           <td class="px-2 py-3 text-center border-l-2 border-gray-100">
+                               <div class="text-gray-700 font-semibold text-sm">${stat.serve.t} <span class="text-gray-400 text-xs">/</span> ${stat.serve.s} <span class="text-gray-400 text-xs">/</span> ${stat.serve.e} <span class="text-gray-400 text-xs">/</span> <span class="text-red-500">${stat.serve.m}</span></div>
+                               <div class="flex justify-center gap-1 mt-1.5 text-[10px] sm:text-xs font-semibold whitespace-nowrap">
+                                   <span class="bg-blue-100 text-blue-700 px-1.5 py-0.5 rounded">ｴｰｽ:${calcRate(stat.serve.s, stat.serve.t)}</span>
+                                   <span class="bg-indigo-100 text-indigo-700 px-1.5 py-0.5 rounded">効:${calcRate(stat.serve.e, stat.serve.t)}</span>
+                                   <span class="bg-red-100 text-red-700 px-1.5 py-0.5 rounded">ミ:${calcRate(stat.serve.m, stat.serve.t)}</span>
+                               </div>
+                           </td>
+                       `;
+                       ui.setterTableBody.appendChild(tr);
+                       hasSetter = true;
+                   } else {
+                       tr.innerHTML = `
+                           <td class="px-2 py-3 font-bold text-center text-gray-800 text-sm sticky left-0 z-10 shadow-[2px_0_4px_-1px_rgba(0,0,0,0.05)] bg-white">
+                               ${stat.name}
+                           </td>
+                           <!-- スパイク(レセプ時) -->
+                           <td class="px-2 py-3 text-center border-l-2 border-gray-100">
+                               <div class="text-gray-700 font-semibold text-sm">${stat.spike_rec.t} <span class="text-gray-400 text-xs">/</span> ${stat.spike_rec.s} <span class="text-gray-400 text-xs">/</span> <span class="text-red-500">${stat.spike_rec.m}</span></div>
+                               <div class="flex justify-center gap-1 mt-1.5 text-[10px] sm:text-xs font-semibold whitespace-nowrap">
+                                   <span class="bg-blue-100 text-blue-700 px-1.5 py-0.5 rounded">決:${calcRate(stat.spike_rec.s, stat.spike_rec.t)}</span>
+                                   <span class="bg-red-100 text-red-700 px-1.5 py-0.5 rounded">ミ:${calcRate(stat.spike_rec.m, stat.spike_rec.t)}</span>
+                               </div>
+                           </td>
+                           <!-- スパイク(ディグ時) -->
+                           <td class="px-2 py-3 text-center border-l-2 border-gray-100">
+                               <div class="text-gray-700 font-semibold text-sm">${stat.spike_dig.t} <span class="text-gray-400 text-xs">/</span> ${stat.spike_dig.s} <span class="text-gray-400 text-xs">/</span> <span class="text-red-500">${stat.spike_dig.m}</span></div>
+                               <div class="flex justify-center gap-1 mt-1.5 text-[10px] sm:text-xs font-semibold whitespace-nowrap">
+                                   <span class="bg-blue-100 text-blue-700 px-1.5 py-0.5 rounded">決:${calcRate(stat.spike_dig.s, stat.spike_dig.t)}</span>
+                                   <span class="bg-red-100 text-red-700 px-1.5 py-0.5 rounded">ミ:${calcRate(stat.spike_dig.m, stat.spike_dig.t)}</span>
+                               </div>
+                           </td>
+                           <!-- スパイク(総合) -->
+                           <td class="px-2 py-3 text-center border-l-2 border-gray-100 bg-gray-50/50">
+                               <div class="text-gray-700 font-semibold text-sm">${stat.spike_rec.t + stat.spike_dig.t} <span class="text-gray-400 text-xs">/</span> ${stat.spike_rec.s + stat.spike_dig.s} <span class="text-gray-400 text-xs">/</span> <span class="text-red-500">${stat.spike_rec.m + stat.spike_dig.m}</span></div>
+                               <div class="flex justify-center gap-1 mt-1.5 text-[10px] sm:text-xs font-semibold whitespace-nowrap">
+                                   <span class="bg-blue-100 text-blue-700 px-1.5 py-0.5 rounded">決:${calcRate(stat.spike_rec.s + stat.spike_dig.s, stat.spike_rec.t + stat.spike_dig.t)}</span>
+                                   <span class="bg-red-100 text-red-700 px-1.5 py-0.5 rounded">ミ:${calcRate(stat.spike_rec.m + stat.spike_dig.m, stat.spike_rec.t + stat.spike_dig.t)}</span>
+                               </div>
+                           </td>
+                           <!-- ブロック -->
+                           <td class="px-2 py-3 text-center border-l-2 border-gray-100">
+                               <div class="text-gray-700 font-bold text-base text-blue-600">${stat.block.s}</div>
+                               <div class="text-[10px] text-gray-500 font-semibold mt-1">平均: ${(stat.block.s / match.sets.length).toFixed(2)}</div>
+                           </td>
+                           <!-- サーブ -->
+                           <td class="px-2 py-3 text-center border-l-2 border-gray-100">
+                               <div class="text-gray-700 font-semibold text-sm">${stat.serve.t} <span class="text-gray-400 text-xs">/</span> ${stat.serve.s} <span class="text-gray-400 text-xs">/</span> ${stat.serve.e} <span class="text-gray-400 text-xs">/</span> <span class="text-red-500">${stat.serve.m}</span></div>
+                               <div class="flex justify-center gap-1 mt-1.5 text-[10px] sm:text-xs font-semibold whitespace-nowrap">
+                                   <span class="bg-blue-100 text-blue-700 px-1.5 py-0.5 rounded">ｴｰｽ:${calcRate(stat.serve.s, stat.serve.t)}</span>
+                                   <span class="bg-indigo-100 text-indigo-700 px-1.5 py-0.5 rounded">効:${calcRate(stat.serve.e, stat.serve.t)}</span>
+                                   <span class="bg-red-100 text-red-700 px-1.5 py-0.5 rounded">ミ:${calcRate(stat.serve.m, stat.serve.t)}</span>
+                               </div>
+                           </td>
+                           <!-- レシーブ(ジャンプ) -->
+                           <td class="px-2 py-3 text-center border-l-2 border-gray-100">
+                               <div class="text-gray-700 font-semibold text-sm">${stat.receive_jump.a}<span class="text-gray-400 text-xs">/</span>${stat.receive_jump.b}<span class="text-gray-400 text-xs">/</span>${stat.receive_jump.c}<span class="text-gray-400 text-xs">/</span><span class="text-red-500">${stat.receive_jump.m}</span></div>
+                               <div class="flex justify-center gap-1 mt-1.5 text-[10px] sm:text-xs font-semibold whitespace-nowrap">
+                                   <span class="bg-blue-100 text-blue-700 px-1.5 py-0.5 rounded">A:${calcRate(stat.receive_jump.a, recJumpTotal)}</span>
+                                   <span class="bg-green-100 text-green-700 px-1.5 py-0.5 rounded">A+B:${calcRate(stat.receive_jump.a + stat.receive_jump.b, recJumpTotal)}</span>
+                                   <span class="bg-red-100 text-red-700 px-1.5 py-0.5 rounded">ミ:${calcRate(stat.receive_jump.m, recJumpTotal)}</span>
+                               </div>
+                           </td>
+                           <!-- レシーブ(フローター) -->
+                           <td class="px-2 py-3 text-center border-l-2 border-gray-100">
+                               <div class="text-gray-700 font-semibold text-sm">${stat.receive_float.a}<span class="text-gray-400 text-xs">/</span>${stat.receive_float.b}<span class="text-gray-400 text-xs">/</span>${stat.receive_float.c}<span class="text-gray-400 text-xs">/</span><span class="text-red-500">${stat.receive_float.m}</span></div>
+                               <div class="flex justify-center gap-1 mt-1.5 text-[10px] sm:text-xs font-semibold whitespace-nowrap">
+                                   <span class="bg-blue-100 text-blue-700 px-1.5 py-0.5 rounded">A:${calcRate(stat.receive_float.a, recFloatTotal)}</span>
+                                   <span class="bg-green-100 text-green-700 px-1.5 py-0.5 rounded">A+B:${calcRate(stat.receive_float.a + stat.receive_float.b, recFloatTotal)}</span>
+                                   <span class="bg-red-100 text-red-700 px-1.5 py-0.5 rounded">ミ:${calcRate(stat.receive_float.m, recFloatTotal)}</span>
+                               </div>
+                           </td>
+                       `;
+                       ui.tableBody.appendChild(tr);
+                       hasNormal = true;
+                   }
+               } else {
+                   if (stat.isSetter) {
+                       tr.innerHTML = `
+                           <td class="px-2 py-2 align-middle min-w-[90px] sticky left-0 z-10 shadow-[2px_0_4px_-1px_rgba(0,0,0,0.05)] bg-orange-50">
+                               <div class="flex flex-col items-center justify-center">
+                                   <input type="text" class="w-full font-bold text-gray-800 text-sm bg-transparent text-center border-b border-dashed border-gray-300 focus:border-blue-500 focus:outline-none py-1" value="${stat.name || ''}" placeholder="名前" oninput="updateData(${index}, 'name', null, this.value)">
+                               </div>
+                           </td>
+                           <!-- ブロック -->
+                           <td class="px-1 py-2 align-middle text-center border-l-2 border-gray-100">
+                               <div class="flex justify-center items-center">
+                                   ${genInp(index, 'block', 's', stat.block.s, '得点')}
+                               </div>
+                           </td>
+                           <!-- トス(レセプ時) -->
+                           <td class="px-1 py-2 align-middle border-l-2 border-gray-100">
+                               <div class="flex justify-center items-center gap-1">
+                                   ${genInp(index, 'toss_rec', 't', stat.toss_rec.t, '総本数')}
+                                   ${genInp(index, 'toss_rec', 'a', stat.toss_rec.a, 'Aトス')}
+                                   ${genInp(index, 'toss_rec', 'b', stat.toss_rec.b, 'Bトス')}
+                                   ${genInp(index, 'toss_rec', 'm', stat.toss_rec.m, 'ミス', true)}
+                               </div>
+                               <div id="rate-toss_rec-${index}" class="flex justify-center gap-1 mt-1.5 text-[10px] sm:text-xs font-semibold whitespace-nowrap">
+                                   <span class="bg-blue-100 text-blue-700 px-1.5 py-0.5 rounded" title="効率">効:${calcRate(teamSpikeRecKills - teamSpikeRecMisses, stat.toss_rec.t)}</span>
+                                   <span class="bg-green-100 text-green-700 px-1.5 py-0.5 rounded">A:${calcRate(stat.toss_rec.a, stat.toss_rec.t)}</span>
+                               </div>
+                           </td>
+                           <!-- トス(ディグ時) -->
+                           <td class="px-1 py-2 align-middle border-l-2 border-gray-100">
+                               <div class="flex justify-center items-center gap-1">
+                                   ${genInp(index, 'toss_dig', 't', stat.toss_dig.t, '総本数')}
+                                   ${genInp(index, 'toss_dig', 'a', stat.toss_dig.a, 'Aトス')}
+                                   ${genInp(index, 'toss_dig', 'b', stat.toss_dig.b, 'Bトス')}
+                                   ${genInp(index, 'toss_dig', 'm', stat.toss_dig.m, 'ミス', true)}
+                               </div>
+                               <div id="rate-toss_dig-${index}" class="flex justify-center gap-1 mt-1.5 text-[10px] sm:text-xs font-semibold whitespace-nowrap">
+                                   <span class="bg-blue-100 text-blue-700 px-1.5 py-0.5 rounded" title="効率">効:${calcRate(teamSpikeDigKills - teamSpikeDigMisses, stat.toss_dig.t)}</span>
+                                   <span class="bg-green-100 text-green-700 px-1.5 py-0.5 rounded">A:${calcRate(stat.toss_dig.a, stat.toss_dig.t)}</span>
+                               </div>
+                           </td>
+                           <!-- トス(総合) -->
+                           <td id="cell-toss-total-${index}" class="px-1 py-2 align-middle border-l-2 border-gray-100 bg-orange-50/50">
+                               <div class="text-gray-700 font-semibold text-sm text-center">${stat.toss_rec.t + stat.toss_dig.t} <span class="text-gray-400 text-xs">/</span> ${stat.toss_rec.a + stat.toss_dig.a} <span class="text-gray-400 text-xs">/</span> ${stat.toss_rec.b + stat.toss_dig.b} <span class="text-gray-400 text-xs">/</span> <span class="text-red-500">${stat.toss_rec.m + stat.toss_dig.m}</span></div>
+                               <div class="flex justify-center gap-1 mt-1.5 text-[10px] sm:text-xs font-semibold whitespace-nowrap">
+                                   <span class="bg-blue-100 text-blue-700 px-1.5 py-0.5 rounded" title="効率">効:${calcRate(teamSpikeTotalKills - teamSpikeTotalMisses, stat.toss_rec.t + stat.toss_dig.t)}</span>
+                                   <span class="bg-green-100 text-green-700 px-1.5 py-0.5 rounded">A:${calcRate(stat.toss_rec.a + stat.toss_dig.a, stat.toss_rec.t + stat.toss_dig.t)}</span>
+                               </div>
+                           </td>
+                           <!-- サーブ -->
+                           <td class="px-1 py-2 align-middle border-l-2 border-gray-100">
+                               <div class="flex justify-center items-center gap-1">
+                                   ${genInp(index, 'serve', 't', stat.serve.t, '打数')}
+                                   ${genInp(index, 'serve', 's', stat.serve.s, 'エース')}
+                                   ${genInp(index, 'serve', 'e', stat.serve.e, '効果')}
+                                   ${genInp(index, 'serve', 'm', stat.serve.m, 'ミス', true)}
+                               </div>
+                               <div id="rate-serve-${index}" class="flex justify-center gap-1 mt-1.5 text-[10px] sm:text-xs font-semibold whitespace-nowrap">
+                                   <span class="bg-blue-100 text-blue-700 px-1.5 py-0.5 rounded">ｴｰｽ:${calcRate(stat.serve.s, stat.serve.t)}</span>
+                                   <span class="bg-indigo-100 text-indigo-700 px-1.5 py-0.5 rounded">効:${calcRate(stat.serve.e, stat.serve.t)}</span>
+                                   <span class="bg-red-100 text-red-700 px-1.5 py-0.5 rounded">ミ:${calcRate(stat.serve.m, stat.serve.t)}</span>
+                               </div>
+                           </td>
+                       `;
+                       ui.setterTableBody.appendChild(tr);
+                       hasSetter = true;
+                   } else {
+                       tr.innerHTML = `
+                           <td class="px-2 py-2 align-middle min-w-[90px] sticky left-0 z-10 shadow-[2px_0_4px_-1px_rgba(0,0,0,0.05)] bg-white">
+                               <div class="flex flex-col items-center justify-center">
+                                   <input type="text" class="w-full font-bold text-gray-800 text-sm bg-transparent text-center border-b border-dashed border-gray-300 focus:border-blue-500 focus:outline-none py-1" value="${stat.name || ''}" placeholder="名前" oninput="updateData(${index}, 'name', null, this.value)">
+                               </div>
+                           </td>
+                           <!-- スパイク(レセプ時) -->
+                           <td class="px-1 py-2 align-middle border-l-2 border-gray-100">
+                               <div class="flex justify-center items-center gap-1">
+                                   ${genInp(index, 'spike_rec', 't', stat.spike_rec.t, '打数')}
+                                   ${genInp(index, 'spike_rec', 's', stat.spike_rec.s, '決定')}
+                                   ${genInp(index, 'spike_rec', 'm', stat.spike_rec.m, 'ミス', true)}
+                               </div>
+                               <div id="rate-spike_rec-${index}" class="flex justify-center gap-1 mt-1.5 text-[10px] sm:text-xs font-semibold whitespace-nowrap">
+                                   <span class="bg-blue-100 text-blue-700 px-1.5 py-0.5 rounded">決:${calcRate(stat.spike_rec.s, stat.spike_rec.t)}</span>
+                                   <span class="bg-red-100 text-red-700 px-1.5 py-0.5 rounded">ミ:${calcRate(stat.spike_rec.m, stat.spike_rec.t)}</span>
+                               </div>
+                           </td>
+                           <!-- スパイク(ディグ時) -->
+                           <td class="px-1 py-2 align-middle border-l-2 border-gray-100">
+                               <div class="flex justify-center items-center gap-1">
+                                   ${genInp(index, 'spike_dig', 't', stat.spike_dig.t, '打数')}
+                                   ${genInp(index, 'spike_dig', 's', stat.spike_dig.s, '決定')}
+                                   ${genInp(index, 'spike_dig', 'm', stat.spike_dig.m, 'ミス', true)}
+                               </div>
+                               <div id="rate-spike_dig-${index}" class="flex justify-center gap-1 mt-1.5 text-[10px] sm:text-xs font-semibold whitespace-nowrap">
+                                   <span class="bg-blue-100 text-blue-700 px-1.5 py-0.5 rounded">決:${calcRate(stat.spike_dig.s, stat.spike_dig.t)}</span>
+                                   <span class="bg-red-100 text-red-700 px-1.5 py-0.5 rounded">ミ:${calcRate(stat.spike_dig.m, stat.spike_dig.t)}</span>
+                               </div>
+                           </td>
+                           <!-- スパイク(総合) -->
+                           <td id="cell-spike-total-${index}" class="px-1 py-2 align-middle border-l-2 border-gray-100 bg-gray-50/50">
+                               <div class="text-gray-700 font-semibold text-sm text-center">${stat.spike_rec.t + stat.spike_dig.t} <span class="text-gray-400 text-xs">/</span> ${stat.spike_rec.s + stat.spike_dig.s} <span class="text-gray-400 text-xs">/</span> <span class="text-red-500">${stat.spike_rec.m + stat.spike_dig.m}</span></div>
+                               <div class="flex justify-center gap-1 mt-1.5 text-[10px] sm:text-xs font-semibold whitespace-nowrap">
+                                   <span class="bg-blue-100 text-blue-700 px-1.5 py-0.5 rounded">決:${calcRate(stat.spike_rec.s + stat.spike_dig.s, stat.spike_rec.t + stat.spike_dig.t)}</span>
+                                   <span class="bg-red-100 text-red-700 px-1.5 py-0.5 rounded">ミ:${calcRate(stat.spike_rec.m + stat.spike_dig.m, stat.spike_rec.t + stat.spike_dig.t)}</span>
+                               </div>
+                           </td>
+                           <!-- ブロック -->
+                           <td class="px-1 py-2 align-middle text-center border-l-2 border-gray-100">
+                               <div class="flex justify-center items-center">
+                                   ${genInp(index, 'block', 's', stat.block.s, '得点')}
+                               </div>
+                           </td>
+                           <!-- サーブ -->
+                           <td class="px-1 py-2 align-middle border-l-2 border-gray-100">
+                               <div class="flex justify-center items-center gap-1">
+                                   ${genInp(index, 'serve', 't', stat.serve.t, '打数')}
+                                   ${genInp(index, 'serve', 's', stat.serve.s, 'エース')}
+                                   ${genInp(index, 'serve', 'e', stat.serve.e, '効果')}
+                                   ${genInp(index, 'serve', 'm', stat.serve.m, 'ミス', true)}
+                               </div>
+                               <div id="rate-serve-${index}" class="flex justify-center gap-1 mt-1.5 text-[10px] sm:text-xs font-semibold whitespace-nowrap">
+                                   <span class="bg-blue-100 text-blue-700 px-1.5 py-0.5 rounded">ｴｰｽ:${calcRate(stat.serve.s, stat.serve.t)}</span>
+                                   <span class="bg-indigo-100 text-indigo-700 px-1.5 py-0.5 rounded">効:${calcRate(stat.serve.e, stat.serve.t)}</span>
+                                   <span class="bg-red-100 text-red-700 px-1.5 py-0.5 rounded">ミ:${calcRate(stat.serve.m, stat.serve.t)}</span>
+                               </div>
+                           </td>
+                           <!-- レシーブ(ジャンプ) -->
+                           <td class="px-1 py-2 align-middle border-l-2 border-gray-100">
+                               <div class="flex justify-center items-center gap-1">
+                                   ${genInp(index, 'receive_jump', 'a', stat.receive_jump.a, 'A')}
+                                   ${genInp(index, 'receive_jump', 'b', stat.receive_jump.b, 'B')}
+                                   ${genInp(index, 'receive_jump', 'c', stat.receive_jump.c, 'C')}
+                                   ${genInp(index, 'receive_jump', 'm', stat.receive_jump.m, 'ミス', true)}
+                               </div>
+                               <div id="rate-receive_jump-${index}" class="flex justify-center gap-1 mt-1.5 text-[10px] sm:text-xs font-semibold whitespace-nowrap">
+                                   <span class="bg-blue-100 text-blue-700 px-1.5 py-0.5 rounded">A:${calcRate(stat.receive_jump.a, recJumpTotal)}</span>
+                                   <span class="bg-green-100 text-green-700 px-1.5 py-0.5 rounded">A+B:${calcRate(stat.receive_jump.a + stat.receive_jump.b, recJumpTotal)}</span>
+                                   <span class="bg-red-100 text-red-700 px-1.5 py-0.5 rounded">ミ:${calcRate(stat.receive_jump.m, recJumpTotal)}</span>
+                               </div>
+                           </td>
+                           <!-- レシーブ(フローター) -->
+                           <td class="px-1 py-2 align-middle border-l-2 border-gray-100">
+                               <div class="flex justify-center items-center gap-1">
+                                   ${genInp(index, 'receive_float', 'a', stat.receive_float.a, 'A')}
+                                   ${genInp(index, 'receive_float', 'b', stat.receive_float.b, 'B')}
+                                   ${genInp(index, 'receive_float', 'c', stat.receive_float.c, 'C')}
+                                   ${genInp(index, 'receive_float', 'm', stat.receive_float.m, 'ミス', true)}
+                               </div>
+                               <div id="rate-receive_float-${index}" class="flex justify-center gap-1 mt-1.5 text-[10px] sm:text-xs font-semibold whitespace-nowrap">
+                                   <span class="bg-blue-100 text-blue-700 px-1.5 py-0.5 rounded">A:${calcRate(stat.receive_float.a, recFloatTotal)}</span>
+                                   <span class="bg-green-100 text-green-700 px-1.5 py-0.5 rounded">A+B:${calcRate(stat.receive_float.a + stat.receive_float.b, recFloatTotal)}</span>
+                                   <span class="bg-red-100 text-red-700 px-1.5 py-0.5 rounded">ミ:${calcRate(stat.receive_float.m, recFloatTotal)}</span>
+                               </div>
+                           </td>
+                       `;
+                       ui.tableBody.appendChild(tr);
+                       hasNormal = true;
+                   }
+               }
+           });
+
+           if (!hasNormal && displayStats.length > 0) ui.tableBody.innerHTML = `<tr><td colspan="8" class="text-center py-6 text-gray-400 text-sm">データがありません</td></tr>`;
+           if (!hasSetter && displayStats.length > 0) ui.setterTableBody.innerHTML = `<tr><td colspan="6" class="text-center py-6 text-gray-400 text-sm">データがありません</td></tr>`;
+
+           if (ui.addRowBtn) ui.addRowBtn.style.display = isReadOnly ? 'none' : '';
+           if (ui.addSetterBtn) ui.addSetterBtn.style.display = isReadOnly ? 'none' : '';
+           updateTotals(displayStats);
+       }
+
+       // --- 入力モード切替 ---
+       window.setTapMode = function(mode) {
+           tapMode = mode;
+           const btnPlus = document.getElementById('modePlus');
+           const btnMinus = document.getElementById('modeMinus');
+           const btnEdit = document.getElementById('modeEdit');
+           
+           [btnPlus, btnMinus, btnEdit].forEach(b => {
+               b.classList.remove('bg-white', 'text-blue-600', 'text-red-600', 'shadow');
+               b.classList.add('text-gray-600', 'hover:bg-gray-300');
+           });
+           
+           if (mode === 'plus') {
+               btnPlus.classList.add('bg-white', 'text-blue-600', 'shadow');
+               btnPlus.classList.remove('text-gray-600', 'hover:bg-gray-300');
+           } else if (mode === 'minus') {
+               btnMinus.classList.add('bg-white', 'text-red-600', 'shadow');
+               btnMinus.classList.remove('text-gray-600', 'hover:bg-gray-300');
+           } else {
+               btnEdit.classList.add('bg-white', 'text-blue-600', 'shadow');
+               btnEdit.classList.remove('text-gray-600', 'hover:bg-gray-300');
+           }
+           renderTable(); // 再描画してクラスとイベントを切り替え
+       };
+
+       // --- タップモードの処理 ---
+       window.handleTap = function(index, field, subfield) {
+           if (appState.viewMode === 'summary' || tapMode === 'edit') return;
+           const match = getCurrentMatch();
+           const currentSet = match.sets.find(s => s.id === appState.currentSetId);
+           let currentVal = currentSet.stats[index][field][subfield] || 0;
+           
+           pushHistory();
+           
+           if (tapMode === 'plus') {
+               currentSet.stats[index][field][subfield] = currentVal + 1;
+           } else if (tapMode === 'minus') {
+               if (currentVal > 0) {
+                   currentSet.stats[index][field][subfield] = currentVal - 1;
+               }
+           }
+           
+           const newVal = currentSet.stats[index][field][subfield];
+           const el = document.getElementById(`input-${index}-${field}-${subfield}`);
+           if (el) el.value = newVal;
+
+           // DOM上のパーセンテージのみ更新
+           window.updateData(index, field, subfield, newVal, true);
+       };
+
+       // --- リアルタイム部分更新（フォーカスを外さないため） ---
+       window.updateData = function(index, field, subfield, value, fromTap = false) {
+           if (appState.viewMode === 'summary') return;
+           const match = getCurrentMatch();
+           const currentSet = match.sets.find(s => s.id === appState.currentSetId);
+           if (field === 'name') {
+               pushHistory();
+               currentSet.stats[index][field] = value;
+               saveData();
+               return; 
+           } else {
+               if (!fromTap) { // 手入力の場合は値を更新
+                   pushHistory();
+                   currentSet.stats[index][field][subfield] = parseInt(value) || 0;
+               }
+           }
+           
+           const stat = currentSet.stats[index];
+           
+           // 個別行のパーセンテージをDOMで直接更新
+           if (field.startsWith('receive_')) {
+               const recTotal = (stat[field].a || 0) + (stat[field].b || 0) + (stat[field].c || 0) + (stat[field].m || 0);
+               const rateEl = document.getElementById(`rate-${field}-${index}`);
+               if (rateEl) rateEl.innerHTML = `<span class="bg-blue-100 text-blue-700 px-1.5 py-0.5 rounded">A:${calcRate(stat[field].a, recTotal)}</span><span class="bg-green-100 text-green-700 px-1.5 py-0.5 rounded">A+B:${calcRate(stat[field].a + stat[field].b, recTotal)}</span><span class="bg-red-100 text-red-700 px-1.5 py-0.5 rounded">ミ:${calcRate(stat[field].m, recTotal)}</span>`;
+           } else if (field === 'serve') {
+               const rateEl = document.getElementById(`rate-serve-${index}`);
+               if (rateEl) rateEl.innerHTML = `<span class="bg-blue-100 text-blue-700 px-1.5 py-0.5 rounded">ｴｰｽ:${calcRate(stat.serve.s, stat.serve.t)}</span><span class="bg-indigo-100 text-indigo-700 px-1.5 py-0.5 rounded">効:${calcRate(stat.serve.e, stat.serve.t)}</span><span class="bg-red-100 text-red-700 px-1.5 py-0.5 rounded">ミ:${calcRate(stat.serve.m, stat.serve.t)}</span>`;
+           } else if (field.startsWith('toss_')) {
+               // トスの効果率は全体のスパイク決定数に依存するため、DOM一括更新は updateTotals 側で行います。
+           } else if (field === 'block') {
+               // ブロックは割合表示がなくなったのでUI変更は合計値のみに委ねる
+           } else if (field === 'spike_rec' || field === 'spike_dig') {
+               const rateEl = document.getElementById(`rate-${field}-${index}`);
+               if (rateEl) rateEl.innerHTML = `<span class="bg-blue-100 text-blue-700 px-1.5 py-0.5 rounded">決:${calcRate(stat[field].s, stat[field].t)}</span><span class="bg-red-100 text-red-700 px-1.5 py-0.5 rounded">ミ:${calcRate(stat[field].m, stat[field].t)}</span>`;
+               
+               // スパイク(総合)のDOM更新
+               const totalCell = document.getElementById(`cell-spike-total-${index}`);
+               if (totalCell) {
+                   const tT = stat.spike_rec.t + stat.spike_dig.t;
+                   const tS = stat.spike_rec.s + stat.spike_dig.s;
+                   const tM = stat.spike_rec.m + stat.spike_dig.m;
+                   totalCell.innerHTML = `
+                       <div class="text-gray-700 font-semibold text-sm text-center">${tT} <span class="text-gray-400 text-xs">/</span> ${tS} <span class="text-gray-400 text-xs">/</span> <span class="text-red-500">${tM}</span></div>
+                       <div class="flex justify-center gap-1 mt-1.5 text-[10px] sm:text-xs font-semibold whitespace-nowrap">
+                           <span class="bg-blue-100 text-blue-700 px-1.5 py-0.5 rounded">決:${calcRate(tS, tT)}</span>
+                           <span class="bg-red-100 text-red-700 px-1.5 py-0.5 rounded">ミ:${calcRate(tM, tT)}</span>
+                       </div>
+                   `;
+               }
+           }
+           
+           // 全体の合計を更新して保存
+           updateTotals(currentSet.stats);
+           saveData();
+       };
+
+       window.addEmptyRow = function(type = 'normal') {
+           if (appState.viewMode === 'summary') return;
+           pushHistory();
+           const match = getCurrentMatch();
+           const currentSet = match.sets.find(s => s.id === appState.currentSetId);
+           currentSet.stats.push({
+               name: type === 'setter' ? "セッター" : "",
+               isSetter: type === 'setter',
+               spike_rec: {t:0, s:0, m:0}, spike_dig: {t:0, s:0, m:0}, block: {t:0, s:0, m:0}, 
+               toss_rec: {t:0, a:0, b:0, m:0}, toss_dig: {t:0, a:0, b:0, m:0},
+               serve: {t:0, s:0, e:0, m:0}, receive_jump: {a:0, b:0, c:0, m:0}, receive_float: {a:0, b:0, c:0, m:0}
+           });
+           saveData();
+           renderTable();
+       };
+
+       function updateTotals(statsArray) {
+           let normTotals = {
+               spike_rec: {t:0, s:0, m:0}, spike_dig: {t:0, s:0, m:0}, block: {t:0, s:0, m:0}, serve: {t:0, s:0, e:0, m:0}, receive_jump: {a:0, b:0, c:0, m:0}, receive_float: {a:0, b:0, c:0, m:0}
+           };
+           let setTotals = {
+               block: {t:0, s:0, m:0}, toss_rec: {t:0, a:0, b:0, m:0}, toss_dig: {t:0, a:0, b:0, m:0}, serve: {t:0, s:0, e:0, m:0}
+           };
+          
+           statsArray.forEach(s => {
+               if (s.isSetter) {
+                   if (s.block) setTotals.block.s += (s.block.s || 0);
+                   if (s.toss_rec) {
+                       setTotals.toss_rec.t += (s.toss_rec.t || 0);
+                       setTotals.toss_rec.a += (s.toss_rec.a || 0);
+                       setTotals.toss_rec.b += (s.toss_rec.b || 0);
+                       setTotals.toss_rec.m += (s.toss_rec.m || 0);
+                   }
+                   if (s.toss_dig) {
+                       setTotals.toss_dig.t += (s.toss_dig.t || 0);
+                       setTotals.toss_dig.a += (s.toss_dig.a || 0);
+                       setTotals.toss_dig.b += (s.toss_dig.b || 0);
+                       setTotals.toss_dig.m += (s.toss_dig.m || 0);
+                   }
+                   if (s.toss && !s.toss_rec && !s.toss_dig) {
+                       setTotals.toss_rec.t += (s.toss.t || 0);
+                       setTotals.toss_rec.a += (s.toss.a || 0);
+                       setTotals.toss_rec.b += (s.toss.b || 0);
+                       setTotals.toss_rec.m += (s.toss.m || 0);
+                   }
+                   if (s.serve) {
+                       setTotals.serve.t += (s.serve.t || 0);
+                       setTotals.serve.s += (s.serve.s || 0);
+                       setTotals.serve.e += (s.serve.e || 0);
+                       setTotals.serve.m += (s.serve.m || 0);
+                   }
+               } else {
+                   if (s.spike_rec) {
+                       normTotals.spike_rec.t += (s.spike_rec.t || 0);
+                       normTotals.spike_rec.s += (s.spike_rec.s || 0);
+                       normTotals.spike_rec.m += (s.spike_rec.m || 0);
+                   }
+                   if (s.spike_dig) {
+                       normTotals.spike_dig.t += (s.spike_dig.t || 0);
+                       normTotals.spike_dig.s += (s.spike_dig.s || 0);
+                       normTotals.spike_dig.m += (s.spike_dig.m || 0);
+                   }
+                   if (s.block) normTotals.block.s += (s.block.s || 0);
+                   if (s.serve) {
+                       normTotals.serve.t += (s.serve.t || 0);
+                       normTotals.serve.s += (s.serve.s || 0);
+                       normTotals.serve.e += (s.serve.e || 0);
+                       normTotals.serve.m += (s.serve.m || 0);
+                   }
+                   ['receive_jump', 'receive_float'].forEach(key => {
+                       if (s[key]) {
+                           normTotals[key].a += (s[key].a || 0);
+                           normTotals[key].b += (s[key].b || 0);
+                           normTotals[key].c += (s[key].c || 0);
+                           normTotals[key].m += (s[key].m || 0);
+                       }
+                   });
+                   // 古いデータの互換用
+                   if (s.receive && !s.receive_jump && !s.receive_float) {
+                       normTotals.receive_float.a += (s.receive.a || 0);
+                       normTotals.receive_float.b += (s.receive.b || 0);
+                       normTotals.receive_float.c += (s.receive.c || 0);
+                       normTotals.receive_float.m += (s.receive.m || 0);
+                   }
+               }
+           });
+
+           const match = getCurrentMatch();
+           const setNum = appState.viewMode === 'summary' ? match.sets.length : 1;
+           const teamSpikeRecKills = normTotals.spike_rec.s;
+           const teamSpikeRecMisses = normTotals.spike_rec.m;
+           const teamSpikeDigKills = normTotals.spike_dig.s;
+           const teamSpikeDigMisses = normTotals.spike_dig.m;
+           const teamSpikeTotalKills = teamSpikeRecKills + teamSpikeDigKills;
+           const teamSpikeTotalMisses = teamSpikeRecMisses + teamSpikeDigMisses;
+
+           // アタッカー・リベロのDOM更新
+           const tdSpikeRec = document.getElementById('totalSpikeRec');
+           if(tdSpikeRec) tdSpikeRec.innerHTML = `<div class="font-bold">${normTotals.spike_rec.t} <span class="text-gray-400 font-normal">/</span> ${normTotals.spike_rec.s} <span class="text-gray-400 font-normal">/</span> <span class="text-red-500">${normTotals.spike_rec.m}</span></div><div class="flex justify-center gap-1 mt-1 text-[10px] whitespace-nowrap"><span class="bg-white text-blue-700 px-1 rounded shadow-sm">決:${calcRate(normTotals.spike_rec.s, normTotals.spike_rec.t)}</span><span class="bg-white text-red-700 px-1 rounded shadow-sm">ミ:${calcRate(normTotals.spike_rec.m, normTotals.spike_rec.t)}</span></div>`;
+           
+           const tdSpikeDig = document.getElementById('totalSpikeDig');
+           if(tdSpikeDig) tdSpikeDig.innerHTML = `<div class="font-bold">${normTotals.spike_dig.t} <span class="text-gray-400 font-normal">/</span> ${normTotals.spike_dig.s} <span class="text-gray-400 font-normal">/</span> <span class="text-red-500">${normTotals.spike_dig.m}</span></div><div class="flex justify-center gap-1 mt-1 text-[10px] whitespace-nowrap"><span class="bg-white text-blue-700 px-1 rounded shadow-sm">決:${calcRate(normTotals.spike_dig.s, normTotals.spike_dig.t)}</span><span class="bg-white text-red-700 px-1 rounded shadow-sm">ミ:${calcRate(normTotals.spike_dig.m, normTotals.spike_dig.t)}</span></div>`;
+           
+           const tdSpikeTotal = document.getElementById('totalSpikeTotal');
+           if(tdSpikeTotal) {
+               const tT = normTotals.spike_rec.t + normTotals.spike_dig.t;
+               const tS = normTotals.spike_rec.s + normTotals.spike_dig.s;
+               const tM = normTotals.spike_rec.m + normTotals.spike_dig.m;
+               tdSpikeTotal.innerHTML = `<div class="font-bold">${tT} <span class="text-gray-400 font-normal">/</span> ${tS} <span class="text-gray-400 font-normal">/</span> <span class="text-red-500">${tM}</span></div><div class="flex justify-center gap-1 mt-1 text-[10px] whitespace-nowrap"><span class="bg-white text-blue-700 px-1 rounded shadow-sm">決:${calcRate(tS, tT)}</span><span class="bg-white text-red-700 px-1 rounded shadow-sm">ミ:${calcRate(tM, tT)}</span></div>`;
+           }
+
+           const tdBlock = document.getElementById('totalBlock');
+           if(tdBlock) tdBlock.innerHTML = `<div class="font-bold text-base text-blue-700">${normTotals.block.s}</div><div class="mt-1 text-[10px] text-gray-600">平均: ${(normTotals.block.s / setNum).toFixed(2)}</div>`;
+           
+           const tdServe = document.getElementById('totalServe');
+           if(tdServe) tdServe.innerHTML = `<div class="font-bold">${normTotals.serve.t} <span class="text-gray-400 font-normal">/</span> ${normTotals.serve.s} <span class="text-gray-400 font-normal">/</span> ${normTotals.serve.e} <span class="text-gray-400 font-normal">/</span> <span class="text-red-500">${normTotals.serve.m}</span></div><div class="flex justify-center gap-1 mt-1 text-[10px] whitespace-nowrap"><span class="bg-white text-blue-700 px-1 rounded shadow-sm">ｴｰｽ:${calcRate(normTotals.serve.s, normTotals.serve.t)}</span><span class="bg-white text-red-700 px-1 rounded shadow-sm">ミ:${calcRate(normTotals.serve.m, normTotals.serve.t)}</span></div>`;
+           
+           const recJumpTotal = normTotals.receive_jump.a + normTotals.receive_jump.b + normTotals.receive_jump.c + normTotals.receive_jump.m;
+           const tdRecJump = document.getElementById('totalReceiveJump');
+           if(tdRecJump) tdRecJump.innerHTML = `<div class="font-bold">${normTotals.receive_jump.a}<span class="text-gray-400 font-normal">/</span>${normTotals.receive_jump.b}<span class="text-gray-400 font-normal">/</span>${normTotals.receive_jump.c}<span class="text-gray-400 font-normal">/</span><span class="text-red-500">${normTotals.receive_jump.m}</span></div><div class="flex justify-center gap-1 mt-1 text-[10px] whitespace-nowrap"><span class="bg-white text-blue-700 px-1 rounded shadow-sm">A:${calcRate(normTotals.receive_jump.a, recJumpTotal)}</span><span class="bg-white text-green-700 px-1 rounded shadow-sm">A+B:${calcRate(normTotals.receive_jump.a + normTotals.receive_jump.b, recJumpTotal)}</span><span class="bg-white text-red-700 px-1 rounded shadow-sm">ミ:${calcRate(normTotals.receive_jump.m, recJumpTotal)}</span></div>`;
+
+           const recFloatTotal = normTotals.receive_float.a + normTotals.receive_float.b + normTotals.receive_float.c + normTotals.receive_float.m;
+           const tdRecFloat = document.getElementById('totalReceiveFloat');
+           if(tdRecFloat) tdRecFloat.innerHTML = `<div class="font-bold">${normTotals.receive_float.a}<span class="text-gray-400 font-normal">/</span>${normTotals.receive_float.b}<span class="text-gray-400 font-normal">/</span>${normTotals.receive_float.c}<span class="text-gray-400 font-normal">/</span><span class="text-red-500">${normTotals.receive_float.m}</span></div><div class="flex justify-center gap-1 mt-1 text-[10px] whitespace-nowrap"><span class="bg-white text-blue-700 px-1 rounded shadow-sm">A:${calcRate(normTotals.receive_float.a, recFloatTotal)}</span><span class="bg-white text-green-700 px-1 rounded shadow-sm">A+B:${calcRate(normTotals.receive_float.a + normTotals.receive_float.b, recFloatTotal)}</span><span class="bg-white text-red-700 px-1 rounded shadow-sm">ミ:${calcRate(normTotals.receive_float.m, recFloatTotal)}</span></div>`;
+
+           // セッターのDOM更新
+           const tdSetterBlock = document.getElementById('totalSetterBlock');
+           if(tdSetterBlock) tdSetterBlock.innerHTML = `<div class="font-bold text-base text-blue-700">${setTotals.block.s}</div><div class="mt-1 text-[10px] text-gray-600">平均: ${(setTotals.block.s / setNum).toFixed(2)}</div>`;
+           
+           const tdTossRec = document.getElementById('totalTossRec');
+           if(tdTossRec) tdTossRec.innerHTML = `<div class="font-bold">${setTotals.toss_rec.t} <span class="text-gray-400 font-normal">/</span> ${setTotals.toss_rec.a} <span class="text-gray-400 font-normal">/</span> ${setTotals.toss_rec.b} <span class="text-gray-400 font-normal">/</span> <span class="text-red-500">${setTotals.toss_rec.m}</span></div><div class="flex justify-center gap-1 mt-1 text-[10px] whitespace-nowrap"><span class="bg-white text-blue-700 px-1 rounded shadow-sm" title="効率">効:${calcRate(teamSpikeRecKills - teamSpikeRecMisses, setTotals.toss_rec.t)}</span><span class="bg-white text-green-700 px-1 rounded shadow-sm">A:${calcRate(setTotals.toss_rec.a, setTotals.toss_rec.t)}</span></div>`;
+
+           const tdTossDig = document.getElementById('totalTossDig');
+           if(tdTossDig) tdTossDig.innerHTML = `<div class="font-bold">${setTotals.toss_dig.t} <span class="text-gray-400 font-normal">/</span> ${setTotals.toss_dig.a} <span class="text-gray-400 font-normal">/</span> ${setTotals.toss_dig.b} <span class="text-gray-400 font-normal">/</span> <span class="text-red-500">${setTotals.toss_dig.m}</span></div><div class="flex justify-center gap-1 mt-1 text-[10px] whitespace-nowrap"><span class="bg-white text-blue-700 px-1 rounded shadow-sm" title="効率">効:${calcRate(teamSpikeDigKills - teamSpikeDigMisses, setTotals.toss_dig.t)}</span><span class="bg-white text-green-700 px-1 rounded shadow-sm">A:${calcRate(setTotals.toss_dig.a, setTotals.toss_dig.t)}</span></div>`;
+
+           const tTossT = setTotals.toss_rec.t + setTotals.toss_dig.t;
+           const tTossA = setTotals.toss_rec.a + setTotals.toss_dig.a;
+           const tTossB = setTotals.toss_rec.b + setTotals.toss_dig.b;
+           const tTossM = setTotals.toss_rec.m + setTotals.toss_dig.m;
+           const tdTossTotal = document.getElementById('totalTossTotal');
+           if(tdTossTotal) tdTossTotal.innerHTML = `<div class="font-bold">${tTossT} <span class="text-gray-400 font-normal">/</span> ${tTossA} <span class="text-gray-400 font-normal">/</span> ${tTossB} <span class="text-gray-400 font-normal">/</span> <span class="text-red-500">${tTossM}</span></div><div class="flex justify-center gap-1 mt-1 text-[10px] whitespace-nowrap"><span class="bg-white text-blue-700 px-1 rounded shadow-sm" title="効率">効:${calcRate(teamSpikeTotalKills - teamSpikeTotalMisses, tTossT)}</span><span class="bg-white text-green-700 px-1 rounded shadow-sm">A:${calcRate(tTossA, tTossT)}</span></div>`;
+           
+           const tdSetterServe = document.getElementById('totalSetterServe');
+           if(tdSetterServe) tdSetterServe.innerHTML = `<div class="font-bold">${setTotals.serve.t} <span class="text-gray-400 font-normal">/</span> ${setTotals.serve.s} <span class="text-gray-400 font-normal">/</span> ${setTotals.serve.e} <span class="text-gray-400 font-normal">/</span> <span class="text-red-500">${setTotals.serve.m}</span></div><div class="flex justify-center gap-1 mt-1 text-[10px] whitespace-nowrap"><span class="bg-white text-blue-700 px-1 rounded shadow-sm">ｴｰｽ:${calcRate(setTotals.serve.s, setTotals.serve.t)}</span><span class="bg-white text-red-700 px-1 rounded shadow-sm">ミ:${calcRate(setTotals.serve.m, setTotals.serve.t)}</span></div>`;
+
+           // スパイクの決定数が変化した時に、セッターの効果率(DOM)も連動して一括更新する
+           statsArray.forEach((s, index) => {
+               if (s.isSetter) {
+                   const tr = s.toss_rec;
+                   const td = s.toss_dig;
+                   if (tr) {
+                       const rateRecEl = document.getElementById(`rate-toss_rec-${index}`);
+                       if (rateRecEl) rateRecEl.innerHTML = `<span class="bg-blue-100 text-blue-700 px-1.5 py-0.5 rounded" title="効率">効:${calcRate(teamSpikeRecKills - teamSpikeRecMisses, tr.t)}</span><span class="bg-green-100 text-green-700 px-1.5 py-0.5 rounded">A:${calcRate(tr.a, tr.t)}</span>`;
+                   }
+                   if (td) {
+                       const rateDigEl = document.getElementById(`rate-toss_dig-${index}`);
+                       if (rateDigEl) rateDigEl.innerHTML = `<span class="bg-blue-100 text-blue-700 px-1.5 py-0.5 rounded" title="効率">効:${calcRate(teamSpikeDigKills - teamSpikeDigMisses, td.t)}</span><span class="bg-green-100 text-green-700 px-1.5 py-0.5 rounded">A:${calcRate(td.a, td.t)}</span>`;
+                   }
+                   if (tr && td) {
+                       const totalCell = document.getElementById(`cell-toss-total-${index}`);
+                       if (totalCell) {
+                           const tT = tr.t + td.t;
+                           const tA = tr.a + td.a;
+                           const tB = tr.b + td.b;
+                           const tM = tr.m + td.m;
+                           totalCell.innerHTML = `
+                               <div class="text-gray-700 font-semibold text-sm text-center">${tT} <span class="text-gray-400 text-xs">/</span> ${tA} <span class="text-gray-400 text-xs">/</span> ${tB} <span class="text-gray-400 text-xs">/</span> <span class="text-red-500">${tM}</span></div>
+                               <div class="flex justify-center gap-1 mt-1.5 text-[10px] sm:text-xs font-semibold whitespace-nowrap">
+                                   <span class="bg-blue-100 text-blue-700 px-1.5 py-0.5 rounded">効:${calcRate(teamSpikeTotalKills - teamSpikeTotalMisses, tT)}</span>
+                                   <span class="bg-green-100 text-green-700 px-1.5 py-0.5 rounded">A:${calcRate(tA, tT)}</span>
+                               </div>
+                           `;
+                       }
+                   }
+               }
+           });
+       }
+
+       // --- ユーティリティ ---
+       function showMessage(msg) {
+           const box = document.getElementById('messageBox');
+           box.innerText = msg;
+           box.classList.remove('opacity-0');
+           setTimeout(() => { box.classList.add('opacity-0'); }, 3000);
+       }
+       
+       window.handlePrint = function() {
+           window.focus();
+           setTimeout(function() {
+               window.print();
+           }, 100);
+       };
+
+       window.copyToClipboard = function() {
+           let text = `${ui.tableTitle.innerText}\n`;
+           const match = getCurrentMatch();
+           const currentSet = match.sets.find(s => s.id === appState.currentSetId);
+           const stats = (appState.viewMode === 'summary') ? getSummaryStats() : currentSet.stats;
+           const setNum = (appState.viewMode === 'summary') ? match.sets.length : 1;
+          
+           const normalStats = stats.filter(s => !s.isSetter);
+           const setterStats = stats.filter(s => s.isSetter);
+           
+           if (normalStats.length > 0) {
+               text += "\n[アタッカー / リベロ]\n";
+               text += "名前\tスパイク(レセプ時)\tスパイク(ディグ時)\tスパイク(総合)\tブロック(得点/平均)\tサーブ(打/エース/効果/ミス)\tレシーブ・ジャンプ(A/B/C/ミス)\tレシーブ・フローター(A/B/C/ミス)\n";
+               normalStats.forEach(s => {
+                   if (!s.name) return;
+                   const tT = s.spike_rec.t + s.spike_dig.t;
+                   const tS = s.spike_rec.s + s.spike_dig.s;
+                   const tM = s.spike_rec.m + s.spike_dig.m;
+                   
+                   // 後方互換性対応用の一時変数
+                   let rj = s.receive_jump || {a:0, b:0, c:0, m:0};
+                   let rf = s.receive_float || (s.receive ? s.receive : {a:0, b:0, c:0, m:0});
+                   
+                   text += `${s.name}\t${s.spike_rec.t}/${s.spike_rec.s}/${s.spike_rec.m}\t${s.spike_dig.t}/${s.spike_dig.s}/${s.spike_dig.m}\t${tT}/${tS}/${tM}\t${s.block.s}(${(s.block.s / setNum).toFixed(2)})\t${s.serve.t}/${s.serve.s}/${s.serve.e}/${s.serve.m}\t${rj.a}/${rj.b}/${rj.c}/${rj.m}\t${rf.a}/${rf.b}/${rf.c}/${rf.m}\n`;
+               });
+           }
+           
+           if (setterStats.length > 0) {
+               text += "\n[セッター]\n";
+               text += "名前\tブロック(得点/平均)\tトス・レセプ時(総/A/B/ﾐｽ)\tトス・ディグ時(総/A/B/ﾐｽ)\tトス・総合(総/A/B/ﾐｽ)\tサーブ(打/エース/効果/ミス)\n";
+               setterStats.forEach(s => {
+                   if (!s.name) return;
+                   const tr = s.toss_rec || (s.toss ? s.toss : {t:0,a:0,b:0,m:0});
+                   const td = s.toss_dig || {t:0,a:0,b:0,m:0};
+                   text += `${s.name}\t${s.block.s}(${(s.block.s / setNum).toFixed(2)})\t${tr.t}/${tr.a}/${tr.b}/${tr.m}\t${td.t}/${td.a}/${td.b}/${td.m}\t${tr.t+td.t}/${tr.a+td.a}/${tr.b+td.b}/${tr.m+td.m}\t${s.serve.t}/${s.serve.s}/${s.serve.e}/${s.serve.m}\n`;
+               });
+           }
+           
+           navigator.clipboard.writeText(text).then(() => {
+               showMessage("クリップボードにコピーしました！ (Excel等に貼り付け可能)");
+           }).catch(() => {
+               const textArea = document.createElement("textarea");
+               textArea.value = text;
+               document.body.appendChild(textArea);
+               textArea.focus();
+               textArea.select();
+               try {
+                   document.execCommand('copy');
+                   showMessage("クリップボードにコピーしました！");
+               } catch (err) {
+                   showMessage("コピーに失敗しました。");
+               }
+               document.body.removeChild(textArea);
+           });
+       }
+
+       function getSummaryStats() {
+           const summaryMap = {};
+           const match = getCurrentMatch();
+           match.sets.forEach(set => {
+               set.stats.forEach((s, i) => {
+                   const playerName = (s.name || "").trim() || `(名前なし 行${i+1})`;
+                   if (playerName === "未読込" || playerName === "エラー") return;
+                   
+                   if (!summaryMap[playerName]) {
+                       summaryMap[playerName] = {
+                           name: playerName,
+                           isSetter: s.isSetter,
+                           spike_rec: {t:0, s:0, m:0}, spike_dig: {t:0, s:0, m:0}, block: {t:0, s:0, m:0}, 
+                           toss_rec: {t:0, a:0, b:0, m:0}, toss_dig: {t:0, a:0, b:0, m:0},
+                           serve: {t:0, s:0, e:0, m:0}, receive_jump: {a:0, b:0, c:0, m:0}, receive_float: {a:0, b:0, c:0, m:0}
+                       };
+                   }
+                   if (s.isSetter) summaryMap[playerName].isSetter = true;
+                   
+                   ['spike_rec', 'spike_dig', 'block', 'toss_rec', 'toss_dig', 'serve'].forEach(key => {
+                       if(s[key]) {
+                           summaryMap[playerName][key].t += (parseInt(s[key].t) || 0);
+                           summaryMap[playerName][key].m += (parseInt(s[key].m) || 0);
+                           if (key.startsWith('toss')) {
+                               summaryMap[playerName][key].a += (parseInt(s[key].a) || 0);
+                               summaryMap[playerName][key].b += (parseInt(s[key].b) || 0);
+                           } else {
+                               summaryMap[playerName][key].s += (parseInt(s[key].s) || 0);
+                               if (key === 'serve') summaryMap[playerName][key].e += (parseInt(s[key].e) || 0);
+                           }
+                       }
+                   });
+                   
+                   ['receive_jump', 'receive_float'].forEach(key => {
+                       if (s[key]) {
+                           summaryMap[playerName][key].a += (parseInt(s[key].a) || 0);
+                           summaryMap[playerName][key].b += (parseInt(s[key].b) || 0);
+                           summaryMap[playerName][key].c += (parseInt(s[key].c) || 0);
+                           summaryMap[playerName][key].m += (parseInt(s[key].m) || 0);
+                       }
+                   });
+                   // 古いデータの互換用
+                   if (s.receive && !s.receive_jump && !s.receive_float) {
+                       summaryMap[playerName].receive_float.a += (parseInt(s.receive.a) || 0);
+                       summaryMap[playerName].receive_float.b += (parseInt(s.receive.b) || 0);
+                       summaryMap[playerName].receive_float.c += (parseInt(s.receive.c) || 0);
+                       summaryMap[playerName].receive_float.m += (parseInt(s.receive.m) || 0);
+                   }
+                   
+                   // 古いトスデータの互換用
+                   if (s.toss && !s.toss_rec && !s.toss_dig) {
+                       summaryMap[playerName].toss_rec.t += (parseInt(s.toss.t) || 0);
+                       summaryMap[playerName].toss_rec.a += (parseInt(s.toss.a) || 0);
+                       summaryMap[playerName].toss_rec.b += (parseInt(s.toss.b) || 0);
+                       summaryMap[playerName].toss_rec.m += (parseInt(s.toss.m) || 0);
+                   }
+               });
+           });
+           return Object.values(summaryMap);
+       }
+   </script>
+</body>
+</html>
